@@ -1,0 +1,71 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-master
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'xianren78/smartdns' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Sync upstream commits
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/pymumu/smartdns.git
+
+          git fetch --no-tags upstream \
+            refs/heads/master:refs/remotes/upstream/master
+
+          before=$(git rev-parse HEAD)
+          upstream=$(git rev-parse upstream/master)
+
+          echo "Local:    $before"
+          echo "Upstream: $upstream"
+
+          if git merge-base --is-ancestor "$upstream" "$before"; then
+            echo "Already up to date."
+            echo "No new upstream commits." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "Incoming commits:"
+          git log --oneline HEAD..upstream/master
+
+          if ! git merge --no-edit upstream/master; then
+            git merge --abort || true
+            echo "::error::Upstream merge failed. No changes were pushed."
+            exit 1
+          fi
+
+          git push origin HEAD:refs/heads/master
+
+          after=$(git rev-parse HEAD)
+
+          {
+            echo "### Upstream synchronized"
+            echo "- Before: $before"
+            echo "- Upstream: $upstream"
+            echo "- After: $after"
+          } >> "$GITHUB_STEP_SUMMARY"
